@@ -1,10 +1,9 @@
-import { createContext, useContext, useState } from "react";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { SportContext } from "./sport-context";
+import type { Sport } from "./sport-context";
 
-type Sport = "cricket" | "kabaddi";
-
-const SportContext = createContext<any>(null);
-
-export const SportProvider = ({ children }: any) => {
+export const SportProvider = ({ children }: { children: ReactNode }) => {
   const [sport, setSport] = useState<Sport>("cricket");
 
   return (
@@ -13,5 +12,3 @@ export const SportProvider = ({ children }: any) => {
     </SportContext.Provider>
   );
 };
-
-export const useSport = () => useContext(SportContext);
