@@ -50,7 +50,7 @@ const LiveAuctionPanel = ({
             className="text-xs uppercase tracking-widest text-slate-500 font-semibold"
             style={{ fontFamily: "var(--font-condensed)", letterSpacing: "0.1em" }}
           >
-            Auction System
+            BIDARENA
           </div>
         </div>
       </div>

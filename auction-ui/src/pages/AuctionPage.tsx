@@ -1,25 +1,34 @@
 import { useEffect, useState } from "react";
-import { connectWebSocket, sendBid, Bid } from "../services/websocket";
-import { COLORS, AUCTION_COLORS } from "../theme/colors";
+import { connectWebSocket, sendBid } from "../services/websocket";
+import { COLORS } from "../theme/colors";
+import type { BidUpdate } from "../types/auction";
 
 const AuctionPage = () => {
   const [currentBid, setCurrentBid] = useState<number>(0);
 
   useEffect(() => {
-    connectWebSocket((data: Bid) => {
-      console.log("Received:", data);
-      setCurrentBid(data.amount);
-    });
+    const disconnect = connectWebSocket(
+      1,
+      (data: BidUpdate) => {
+        console.log("Received:", data);
+        const amount = Number(data.amount ?? data.bidAmount ?? data.currentBid);
+        if (!Number.isNaN(amount)) setCurrentBid(amount);
+      },
+      (seconds: number) => {
+        console.log("Timer:", seconds);
+      }
+    );
+
+    return disconnect;
   }, []);
 
   const handleBid = () => {
-    const bidData: Bid = {
+    sendBid({
+      auctionId: 1,
       playerId: 1,
-      amount: currentBid + 1000,
       teamId: 2,
-    };
-
-    sendBid(bidData);
+      amount: currentBid + 1000,
+    });
   };
 
   return (

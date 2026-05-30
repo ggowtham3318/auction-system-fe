@@ -1,72 +1,14 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import PlayerCard from "../components/auction/PlayerCard";
 import BidBar from "../components/auction/BidBar";
 import LiveAuctionPanel from "../components/auction/LiveAuctionPanel";
 import { TeamList } from "../components/auction/TeamList";
+import ConnectionStatus from "../components/auction/ConnectionStatus";
+import AuctionEventOverlay from "../components/auction/AuctionEventOverlay";
 import useAuction from "../hooks/useAuction";
+import { getPlayersBySport } from "../services/api";
 import { useNavigate, useLocation } from "react-router-dom";
-
-const CRICKET_AUCTION_ID = 1;
-
-const MOCK_PLAYERS = [
-  {
-    id: 1,
-    name: "Virat Kohli",
-    country: "India",
-    role: "Batsman",
-    image: "/players/kohli.png",
-    runs: 7500,
-    average: 51.5,
-    strikeRate: 136.2,
-    basePrice: 200,
-  },
-  {
-    id: 2,
-    name: "Jasprit Bumrah",
-    country: "India",
-    role: "Bowler",
-    image: "/players/bumrah.png",
-    runs: 182,
-    average: 45.5,
-    strikeRate: 98.4,
-    basePrice: 180,
-  },
-  {
-    id: 3,
-    name: "Rohit Sharma",
-    country: "India",
-    role: "Batsman",
-    image: "/players/rohit.png",
-    runs: 6500,
-    average: 48.2,
-    strikeRate: 138.5,
-    basePrice: 190,
-  },
-  {
-    id: 4,
-    name: "Hardik Pandya",
-    country: "India",
-    role: "All-rounder",
-    image: "/players/pandya.png",
-    runs: 3400,
-    average: 42.1,
-    strikeRate: 152.8,
-    basePrice: 160,
-  },
-];
-
-const cricketTeams = [
-  { id: 1, name: "CSK", budget: 500, spent: 250 },
-  { id: 2, name: "MI", budget: 500, spent: 280 },
-  { id: 3, name: "RCB", budget: 500, spent: 240 },
-  { id: 4, name: "KKR", budget: 500, spent: 200 },
-  { id: 5, name: "DC", budget: 500, spent: 270 },
-  { id: 6, name: "PBKS", budget: 500, spent: 260 },
-  { id: 7, name: "RR", budget: 500, spent: 210 },
-  { id: 8, name: "SRH", budget: 500, spent: 290 },
-  { id: 9, name: "GT", budget: 500, spent: 180 },
-  { id: 10, name: "LSG", budget: 500, spent: 220 },
-];
+import type { PlayerResponse } from "../types/auction";
 
 interface BidHistory {
   team: string;
@@ -77,27 +19,132 @@ interface BidHistory {
 const CricketAuctionRoom: React.FC = () => {
   const navigate = useNavigate();
   const { state } = useLocation();
+
+  // Auction ID — from router state (created in waiting room) or fallback
+  const auctionId: number = state?.auctionId ?? 9;
+
+  // ── Players from backend ────────────────────────────
+  const [players, setPlayers] = useState<PlayerResponse[]>([]);
   const [playerIndex, setPlayerIndex] = useState(0);
+  const [playersLoading, setPlayersLoading] = useState(true);
   const [bidHistory, setBidHistory] = useState<BidHistory[]>([]);
 
-  const player = MOCK_PLAYERS[playerIndex];
+  useEffect(() => {
+    let cancelled = false;
+    setPlayersLoading(true);
 
+    getPlayersBySport("CRICKET", auctionId)
+      .then((data) => {
+        if (!cancelled && data.length > 0) {
+          setPlayers(data);
+        }
+      })
+      .catch((err) => {
+        console.error("Failed to fetch players:", err);
+      })
+      .finally(() => {
+        if (!cancelled) setPlayersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auctionId]);
+
+  // Current player (from fetched list or from WS currentPlayer)
+  const playerFromList = players[playerIndex] ?? null;
+
+  // Map PlayerResponse → shape expected by PlayerCard
+  const player = playerFromList
+    ? {
+        id: playerFromList.id,
+        name: playerFromList.name ?? "Unknown",
+        role: playerFromList.role ?? "Player",
+        image: playerFromList.imageUrl ?? undefined,
+        basePrice: playerFromList.basePrice ?? 100,
+        country: undefined as string | undefined,
+        runs: undefined as number | undefined,
+        average: undefined as number | undefined,
+        strikeRate: undefined as number | undefined,
+      }
+    : {
+        id: 0,
+        name: "Loading…",
+        role: "—",
+        basePrice: 0,
+      };
+
+  // ── Parse stats JSON if available ───────────────────
+  if (playerFromList?.stats) {
+    try {
+      const stats = JSON.parse(playerFromList.stats);
+      player.runs = stats.runs;
+      player.average = stats.average;
+      player.strikeRate = stats.strikeRate;
+      player.country = stats.country;
+    } catch {
+      // stats not JSON, ignore
+    }
+  }
+
+  // ── Team selection from router state ────────────────
   const selectedTeamName =
     typeof state?.team === "string" ? state.team : state?.team?.name;
-  const selectedTeam =
-    cricketTeams.find((team) => team.name === selectedTeamName) ??
-    cricketTeams[0];
 
-  const { currentBid, leadingTeamId, timer, placeBid } = useAuction({
-    auctionId: CRICKET_AUCTION_ID,
-    teamId: selectedTeam.id,
+  // ── Auction hook (WebSocket + REST) ─────────────────
+  const [selectedTeamId, setSelectedTeamId] = useState(1);
+
+  const {
+    currentBid,
+    leadingTeamId,
+    leadingTeamName,
+    timer,
+    auctionEvent,
+    isConnected,
+    teams: backendTeams,
+    currentPlayer: wsCurrentPlayer,
+    loading: auctionLoading,
+    error: auctionError,
+    placeBid,
+  } = useAuction({
+    auctionId,
+    teamId: selectedTeamId,
     playerId: player.id,
     basePrice: player.basePrice,
   });
 
+  // Use backend teams — map to the shape TeamList expects
+  const cricketTeams = backendTeams.map((t) => ({
+    id: t.id,
+    name: t.name,
+    budget: t.purse,
+    spent: t.purse - t.remainingPurse,
+  }));
+
+  const selectedTeam =
+    cricketTeams.find((t) => t.name === selectedTeamName) ?? cricketTeams[0];
+
+  // Update selectedTeamId when teams load from backend
+  useEffect(() => {
+    if (backendTeams.length > 0 && selectedTeamName) {
+      const found = backendTeams.find((t) => t.name === selectedTeamName);
+      if (found) setSelectedTeamId(found.id);
+    }
+  }, [backendTeams, selectedTeamName]);
+
+  // If WS pushes a new current player, sync the index
+  useEffect(() => {
+    if (wsCurrentPlayer && players.length > 0) {
+      const idx = players.findIndex((p) => p.id === wsCurrentPlayer.id);
+      if (idx >= 0) setPlayerIndex(idx);
+    }
+  }, [wsCurrentPlayer, players]);
+
+  // ── Handlers ────────────────────────────────────────
+
   const handleBidSubmit = (bidAmount: number) => {
     const newBid: BidHistory = {
-      team: selectedTeam.name,
+      team: selectedTeam?.name ?? "Unknown",
       amount: bidAmount,
       timestamp: new Date(),
     };
@@ -115,13 +162,13 @@ const CricketAuctionRoom: React.FC = () => {
   };
 
   const handleNextPlayer = () => {
-    setPlayerIndex((prev) => (prev + 1) % MOCK_PLAYERS.length);
+    setPlayerIndex((prev) => (prev + 1) % Math.max(players.length, 1));
     setBidHistory([]);
   };
 
   const handlePrevPlayer = () => {
     setPlayerIndex((prev) =>
-      prev === 0 ? MOCK_PLAYERS.length - 1 : prev - 1
+      prev === 0 ? Math.max(players.length - 1, 0) : prev - 1
     );
     setBidHistory([]);
   };
@@ -133,10 +180,81 @@ const CricketAuctionRoom: React.FC = () => {
       ? "Legends Auction"
       : state?.mode === "mega"
       ? "Mega Auction"
-      : "Cricket Auction";
+      : "BIDARENA";
+
+  // ── Loading State ───────────────────────────────────
+  if (playersLoading || auctionLoading) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+        <div className="text-center">
+          <div
+            className="w-16 h-16 border-4 border-green-500/30 border-t-green-500 rounded-full mx-auto mb-6"
+            style={{ animation: "spin 1s linear infinite" }}
+          />
+          <p
+            className="text-xl text-slate-300"
+            style={{ fontFamily: "var(--font-display)", letterSpacing: "0.06em" }}
+          >
+            Connecting to Auction…
+          </p>
+          <p
+            className="text-sm text-slate-500 mt-2"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            Fetching players and teams from server
+          </p>
+        </div>
+        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+
+  // ── Error State ─────────────────────────────────────
+  if (auctionError && cricketTeams.length === 0) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+        <div
+          className="text-center max-w-md p-8 rounded-2xl border"
+          style={{
+            background: "rgba(239,68,68,0.05)",
+            borderColor: "rgba(239,68,68,0.2)",
+          }}
+        >
+          <div className="text-5xl mb-4">⚠️</div>
+          <h2
+            className="text-xl text-red-400 font-bold mb-2"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            Connection Failed
+          </h2>
+          <p
+            className="text-sm text-slate-400 mb-6"
+            style={{ fontFamily: "var(--font-body)" }}
+          >
+            {auctionError}
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-6 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 hover:scale-105"
+            style={{
+              fontFamily: "var(--font-ui)",
+              background: "rgba(239,68,68,0.15)",
+              border: "1px solid rgba(239,68,68,0.3)",
+              color: "#f87171",
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="h-screen flex flex-col bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 text-white overflow-hidden">
+      {/* SOLD/UNSOLD Overlay */}
+      <AuctionEventOverlay event={auctionEvent} />
+
       {/* ───── Header ───── */}
       <header className="shrink-0 border-b border-slate-700/50 bg-gradient-to-r from-slate-900/95 via-slate-900/95 to-slate-800/95 backdrop-blur-sm">
         <div className="px-6 py-4 flex items-center justify-between">
@@ -146,17 +264,7 @@ const CricketAuctionRoom: React.FC = () => {
               className="text-2xl font-black uppercase tracking-tighter"
               style={{ fontFamily: "var(--font-display)", letterSpacing: "0.04em" }}
             >
-              Cricket{" "}
-              <span
-                style={{
-                  background: "linear-gradient(135deg, #22c55e, #16a34a)",
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                }}
-              >
-                Auction
-              </span>{" "}
-              System
+              BIDARENA
             </h1>
             <p
               className="text-sm text-slate-500 mt-0.5"
@@ -174,6 +282,9 @@ const CricketAuctionRoom: React.FC = () => {
 
           {/* Right */}
           <div className="flex items-center gap-4">
+            {/* Connection Status */}
+            <ConnectionStatus connected={isConnected} />
+
             {/* Tags */}
             <div className="hidden md:flex gap-2">
               <span
@@ -245,7 +356,7 @@ const CricketAuctionRoom: React.FC = () => {
           <TeamList
             teams={cricketTeams}
             leadingTeamId={leadingTeamId}
-            activeTeam={selectedTeam.name}
+            activeTeam={selectedTeam?.name}
           />
         </div>
 
@@ -271,7 +382,7 @@ const CricketAuctionRoom: React.FC = () => {
               className="text-sm text-slate-500"
               style={{ fontFamily: "var(--font-condensed)", letterSpacing: "0.08em" }}
             >
-              Player {playerIndex + 1} of {MOCK_PLAYERS.length}
+              Player {playerIndex + 1} of {players.length || "—"}
             </span>
             <button
               onClick={handleNextPlayer}
@@ -294,7 +405,7 @@ const CricketAuctionRoom: React.FC = () => {
           <div className="flex-1 overflow-y-auto p-6">
             <LiveAuctionPanel
               currentBid={currentBid}
-              activeTeam={selectedTeam.name}
+              activeTeam={leadingTeamName ?? selectedTeam?.name ?? "—"}
               timeLeft={timer}
               bidHistory={bidHistory}
             />
@@ -305,10 +416,10 @@ const CricketAuctionRoom: React.FC = () => {
             <BidBar
               currentBid={currentBid}
               minBid={currentBid + 1}
-              maxBid={1000}
+              maxBid={selectedTeam ? selectedTeam.budget - (selectedTeam.spent ?? 0) : 1000}
               increment={10}
               onBidSubmit={handleBidSubmit}
-              activeTeam={selectedTeam.name}
+              activeTeam={selectedTeam?.name ?? "—"}
             />
           </div>
         </div>

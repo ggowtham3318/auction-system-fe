@@ -11,7 +11,7 @@ type BidBarProps = {
 
 const BidBar = ({
   currentBid,
-  minBid,
+  minBid: _minBid,
   maxBid,
   increment,
   onBidSubmit,

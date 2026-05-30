@@ -5,7 +5,7 @@ const Navbar = () => {
         className="text-lg text-white"
         style={{ fontFamily: "var(--font-display)", letterSpacing: "0.1em", fontSize: "20px" }}
       >
-        Auction System
+        BIDARENA
       </h1>
       <span
         className="text-gray-400"
